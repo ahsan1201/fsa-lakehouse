@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # 04 · Gold: business tables + Delta performance and time travel
 # MAGIC
@@ -32,7 +36,7 @@ producers_current = spark.table(C.SILVER_PRODUCERS).filter("is_current")
 
 (T.producer_payment_limit_check(payments, producers_current, programs)
  .write.mode("overwrite").option("overwriteSchema", "true")
- .clusterBy("program_year", "needs_review")
+ .clusterBy("program_year", "producer_id")
  .saveAsTable(C.GOLD_PRODUCER_LIMITS))
 
 # COMMAND ----------
@@ -69,7 +73,8 @@ display(spark.sql(f"OPTIMIZE {C.SILVER_PAYMENTS}"))           # compacts small f
 
 # COMMAND ----------
 
-# Time travel: how many payments existed at version 1 vs now?
-v1 = spark.sql(f"SELECT count(*) c FROM {C.SILVER_PAYMENTS} VERSION AS OF 1").first().c
+hist = spark.sql(f"DESCRIBE HISTORY {C.SILVER_PAYMENTS}").orderBy("version", ascending=False).collect()
+prev = hist[1].version
+before = spark.sql(f"SELECT count(*) c FROM {C.SILVER_PAYMENTS} VERSION AS OF {prev}").first().c
 now = spark.table(C.SILVER_PAYMENTS).count()
-print(f"version 1: {v1:,} rows   current: {now:,} rows")
+print(f"version {prev}: {before:,} rows   current (version {hist[0].version}): {now:,} rows")

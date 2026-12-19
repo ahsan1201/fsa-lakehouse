@@ -122,8 +122,29 @@ def write_programs(root: str) -> str:
     return path
 
 
+def _current_producers(out_dir: str, before: date) -> dict:
+    """Rebuild each producer's CURRENT state by replaying every producer file
+    already delivered before `before`, oldest first. The latest record per producer wins."""
+    files = []
+    for name in os.listdir(out_dir) if os.path.isdir(out_dir) else []:
+        if name.startswith("producers_") and name.endswith(".csv"):
+            try:
+                d = date.fromisoformat(name[len("producers_"):-len(".csv")])
+            except ValueError:
+                continue
+            if d < before:
+                files.append((d, name))
+    current = {}
+    for _, name in sorted(files):
+        with open(os.path.join(out_dir, name), newline="") as f:
+            for row in csv.DictReader(f):
+                current[row["producer_id"]] = row
+    return current
+
+
 def write_producers(root: str, batch_day: int, batch_date: date, n_producers: int, seed: int) -> str:
-    """Day 1: full snapshot. Later days: ~3% of producers change (CDC records)."""
+    """Day 1: full snapshot. Later days: ~3% of producers get a REAL change
+    compared with their current state, plus 3 new producers (CDC records)."""
     out_dir = os.path.join(root, "producers")
     _ensure_dir(out_dir)
     as_of = datetime.combine(batch_date, datetime.min.time()) + timedelta(hours=2)
@@ -134,7 +155,13 @@ def write_producers(root: str, batch_day: int, batch_date: date, n_producers: in
         rows = base
     else:
         rng = random.Random(seed * 1000 + batch_day)
-        changed = rng.sample(base, k=max(1, int(n_producers * 0.03)))
+        # Start from each producer's CURRENT state, not its day 1 values,
+        # so every update is a real change.
+        current = _current_producers(out_dir, before=batch_date)
+        if not current:                       # no earlier files: fall back to the day 1 snapshot
+            current = {p["producer_id"]: p for p in base}
+        candidates = [current[k] for k in sorted(current)]
+        changed = rng.sample(candidates, k=max(1, int(n_producers * 0.03)))
         rows = []
         for p in changed:
             p = dict(p)
@@ -154,9 +181,11 @@ def write_producers(root: str, batch_day: int, batch_date: date, n_producers: in
         for j in range(3):
             rows.append(_make_producer(n_producers + batch_day * 10 + j, rng, as_of))
 
+    fieldnames = ["producer_id", "producer_name", "entity_type", "tin", "state_code",
+                  "county_fips", "farm_type", "agi_over_900k", "updated_at", "op"]
     path = os.path.join(out_dir, f"producers_{batch_date.isoformat()}.csv")
     with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
         w.writeheader()
         w.writerows(rows)
     return path

@@ -22,6 +22,20 @@ ALTER TABLE silver.dim_producer ALTER COLUMN tin SET TAGS ('pii' = 'tin');
 
 -- COMMAND ----------
 
+SELECT table_name, comment
+FROM fsa.information_schema.tables
+WHERE table_schema = 'silver' AND table_name = 'payments';
+
+SELECT column_name, comment
+FROM fsa.information_schema.columns
+WHERE table_schema = 'silver' AND table_name = 'payments' AND column_name = 'payment_amount';
+
+SELECT tag_name, tag_value
+FROM fsa.information_schema.table_tags
+WHERE schema_name = 'silver' AND table_name = 'dim_producer';
+
+-- COMMAND ----------
+
 -- Access control. `account users` exists in every workspace; in a real program these would be
 -- groups like `fsa_analysts` and `fsa_engineers` synced from the agency's identity provider.
 GRANT USE CATALOG ON CATALOG fsa TO `account users`;

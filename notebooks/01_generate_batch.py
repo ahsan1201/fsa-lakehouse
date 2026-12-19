@@ -1,4 +1,8 @@
 # Databricks notebook source
+# /// script
+# [tool.databricks.environment]
+# environment_version = "6"
+# ///
 # MAGIC %md
 # MAGIC # 01 · Drop one day of source extracts into the landing Volume
 # MAGIC
@@ -21,8 +25,25 @@ sys.path.append(os.path.abspath("../src"))
 from fsa_lakehouse import config as C
 from fsa_lakehouse.generator import generate_batch
 
-batch_day = int(dbutils.widgets.get("batch_day"))
+from datetime import date, timedelta
+START = date(2026, 10, 1)
+
+raw = dbutils.widgets.get("batch_day").strip().lower()
+if raw == "auto":
+    # find the latest day already in landing, and make the next one
+    days = []
+    for f in dbutils.fs.ls(C.PAYMENTS_LANDING):
+        try:
+            days.append(date.fromisoformat(f.name.rstrip("/")))
+        except ValueError:
+            pass
+    batch_day = (max(days) - START).days + 2 if days else 1
+else:
+    batch_day = int(raw)
+
 result = generate_batch(C.LANDING_ROOT, batch_day, n_payments=int(dbutils.widgets.get("n_payments")))
+dbutils.jobs.taskValues.set(key="batch_day", value=batch_day)   # hand the day to the next task
+print(f"Generated day {batch_day}: {result['batch_date']}")
 result
 
 # COMMAND ----------
