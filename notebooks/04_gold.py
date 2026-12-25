@@ -41,6 +41,31 @@ producers_current = spark.table(C.SILVER_PRODUCERS).filter("is_current")
 
 # COMMAND ----------
 
+# MAGIC %md
+# MAGIC # MAGIC %md ### FSA-110: drought vs LFP payments (one row per state + drought week)
+
+# COMMAND ----------
+
+from fsa_lakehouse import drought as D
+
+drought = spark.table(C.SILVER_DROUGHT)
+(D.drought_vs_payments(drought, payments)
+ .write.mode("overwrite").option("overwriteSchema", "true")
+ .saveAsTable(C.GOLD_DROUGHT_VS_PAYMENTS))
+
+# Fan-out check: gold must have exactly one row per drought week, never more
+gold_rows, drought_rows = spark.table(C.GOLD_DROUGHT_VS_PAYMENTS).count(), drought.count()
+assert gold_rows == drought_rows, f"fan-out! gold {gold_rows} rows vs drought {drought_rows}"
+print(f"gold rows: {gold_rows} = drought weeks: {drought_rows}")
+
+display(spark.sql(f"""
+SELECT state_code, map_date, d2_plus_pct, payment_count, total_paid, payments_complete
+FROM {C.GOLD_DROUGHT_VS_PAYMENTS}
+ORDER BY state_code, map_date
+"""))
+
+# COMMAND ----------
+
 display(spark.sql(f"""
 SELECT program_year, program_category, program_code,
        sum(payment_count) AS payments, round(sum(total_paid), 0) AS total_paid

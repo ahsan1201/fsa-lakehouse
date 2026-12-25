@@ -51,3 +51,11 @@ VALID_STATES = {
     "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK", "OR", "PA", "RI",
     "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY", "PR",
 }
+
+
+# FSA-110: U.S. Drought Monitor (REST API source)
+DROUGHT_LANDING = f"{LANDING_ROOT}/drought_api"
+BRONZE_DROUGHT = table(SCHEMA_BRONZE, "drought_raw")
+SILVER_DROUGHT = table(SCHEMA_SILVER, "drought_weekly")
+SILVER_DROUGHT_QUARANTINE = table(SCHEMA_SILVER, "drought_quarantine")
+GOLD_DROUGHT_VS_PAYMENTS = table(SCHEMA_GOLD, "drought_vs_payments")
