@@ -138,3 +138,49 @@ def add_drought_dq_flags(df: DataFrame) -> DataFrame:
     ]
     flags = [F.when(cond, F.lit(name)) for name, cond in rules]
     return df.withColumn("dq_errors", F.filter(F.array(*flags), lambda x: x.isNotNull()))
+
+
+# ---------------------------------------------------------------- 5. gold ---
+
+def drought_vs_payments(drought: DataFrame, payments: DataFrame,
+                        program_code: str = "LFP") -> DataFrame:
+    """One row per state + drought week: drought % next to that week's issued payments.
+
+    Step 1 rolls payments UP to the drought grain (state + week) before joining,
+    so the final join is one-to-one and nothing gets double counted.
+    Step 2 starts FROM drought (LEFT JOIN), so a drought week with no payments
+    still shows up, with 0 paid. That is often exactly what an analyst is looking for.
+    Step 3 flags coverage: a week is `payments_complete` only if the payment data
+    reaches the end of that week. Otherwise a 0 means "no data yet", not "nothing paid".
+    """
+    weeks = drought.select("state_code", "map_date", "valid_start", "valid_end")
+
+    weekly_paid = (
+        payments
+        .filter((F.col("program_code") == program_code) & (F.col("payment_status") == "ISSUED"))
+        .alias("p")
+        .join(weeks.alias("w"),
+              (F.col("p.state_code") == F.col("w.state_code"))
+              & F.col("p.payment_date").between(F.col("w.valid_start"), F.col("w.valid_end")))
+        .groupBy("w.state_code", "w.map_date")
+        .agg(F.sum("p.payment_amount").alias("total_paid"),
+             F.count("*").alias("payment_count"))
+    )
+
+    # How far the payment data reaches (all payments, any program): one row, one value
+    coverage = payments.agg(F.max("payment_date").alias("payments_through"))
+
+    return (
+        drought.join(weekly_paid, ["state_code", "map_date"], "left")
+        .crossJoin(coverage)
+        .select(
+            "state_code", "map_date", "valid_start", "valid_end",
+            F.col("d2").alias("d2_plus_pct"),   # cumulative: d2 already means "D2 or worse"
+            F.coalesce("total_paid", F.lit(0).cast("decimal(24,2)")).alias("total_paid"),
+            F.coalesce("payment_count", F.lit(0)).alias("payment_count"),
+            "payments_through",
+            F.coalesce(F.col("valid_end") <= F.col("payments_through"), F.lit(False))
+             .alias("payments_complete"),
+            F.lit(program_code).alias("program_code"),
+        )
+    )

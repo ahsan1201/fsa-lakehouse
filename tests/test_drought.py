@@ -156,3 +156,78 @@ def test_none_plus_d0_must_be_100(spark):
 def test_levels_must_be_cumulative(spark):
     # d3 bigger than d2 is impossible when d2 means "D2 or worse"
     assert "levels_not_cumulative" in _errors(spark, d3="20.00")
+
+
+# ------------------------------------------------------------------ gold (Spark) ---
+
+def _drought_week(spark, rows):
+    # rows: (state, map_date, d2)
+    from datetime import timedelta
+    return spark.createDataFrame(
+        [(s, m, m, m + timedelta(days=6), d2) for s, m, d2 in rows],
+        "state_code string, map_date date, valid_start date, valid_end date, d2 decimal(5,2)")
+
+
+def _payments(spark, rows):
+    # rows: (state, program, status, payment_date, amount)
+    return spark.createDataFrame(
+        rows, "state_code string, program_code string, payment_status string, "
+              "payment_date date, payment_amount decimal(14,2)")
+
+
+def test_gold_rolls_up_lfp_issued_payments_per_week(spark):
+    from decimal import Decimal
+    drought = _drought_week(spark, [("IA", date(2026, 11, 3), Decimal("12.00"))])
+    pays = _payments(spark, [
+        ("IA", "LFP", "ISSUED", date(2026, 11, 4), Decimal("1000")),
+        ("IA", "LFP", "ISSUED", date(2026, 11, 5), Decimal("2000")),
+        ("IA", "LFP", "ISSUED", date(2026, 11, 9), Decimal("500")),    # Monday: still in the week
+        ("IA", "PLC", "ISSUED", date(2026, 11, 4), Decimal("9999")),   # other program: excluded
+        ("IA", "LFP", "PENDING", date(2026, 11, 4), Decimal("9999")),  # not issued: excluded
+        ("IA", "LFP", "ISSUED", date(2026, 11, 10), Decimal("9999")),  # next week: excluded
+    ])
+    row = D.drought_vs_payments(drought, pays).collect()
+    assert len(row) == 1                                   # one row per state + week
+    assert row[0].payment_count == 3
+    assert row[0].total_paid == Decimal("3500.00")
+    assert row[0].d2_plus_pct == Decimal("12.00")
+
+
+def test_gold_keeps_drought_weeks_with_no_payments(spark):
+    from decimal import Decimal
+    drought = _drought_week(spark, [("IA", date(2026, 11, 3), Decimal("12.00")),
+                                    ("IA", date(2026, 11, 10), Decimal("15.00"))])
+    pays = _payments(spark, [("IA", "LFP", "ISSUED", date(2026, 11, 4), Decimal("100"))])
+    rows = {r.map_date: r for r in D.drought_vs_payments(drought, pays).collect()}
+    assert len(rows) == 2
+    assert rows[date(2026, 11, 10)].payment_count == 0
+    assert rows[date(2026, 11, 10)].total_paid == Decimal("0")
+
+
+def test_gold_flags_weeks_the_payment_data_does_not_cover_yet(spark):
+    from decimal import Decimal
+    drought = _drought_week(spark, [("IA", date(2026, 11, 3), Decimal("12.00")),    # Nov 3-9
+                                    ("IA", date(2026, 11, 10), Decimal("15.00"))])  # Nov 10-16
+    # payment data reaches Nov 12: first week fully covered, second week only partly
+    pays = _payments(spark, [("IA", "LFP", "ISSUED", date(2026, 11, 4), Decimal("100")),
+                             ("TX", "PLC", "ISSUED", date(2026, 11, 12), Decimal("100"))])
+    rows = {r.map_date: r for r in D.drought_vs_payments(drought, pays).collect()}
+    assert rows[date(2026, 11, 3)].payments_complete is True
+    assert rows[date(2026, 11, 10)].payments_complete is False   # a 0 here means "no data yet"
+    assert rows[date(2026, 11, 10)].payments_through == date(2026, 11, 12)
+
+
+def test_gold_with_no_payments_at_all_is_never_complete(spark):
+    from decimal import Decimal
+    drought = _drought_week(spark, [("IA", date(2026, 11, 3), Decimal("12.00"))])
+    row = D.drought_vs_payments(drought, _payments(spark, [])).first()
+    assert row.payments_complete is False
+    assert row.payment_count == 0
+
+
+def test_gold_never_matches_payments_across_states(spark):
+    from decimal import Decimal
+    drought = _drought_week(spark, [("IA", date(2026, 11, 3), Decimal("12.00"))])
+    pays = _payments(spark, [("TX", "LFP", "ISSUED", date(2026, 11, 4), Decimal("100"))])
+    row = D.drought_vs_payments(drought, pays).first()
+    assert row.payment_count == 0
